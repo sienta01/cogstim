@@ -7,6 +7,7 @@ CogStim Desktop Admin App
 
 import sys
 import os
+import re
 import json
 import csv
 import logging
@@ -38,10 +39,29 @@ def load_config():
     with open(config_path, 'r') as f:
         return json.load(f)
 
+def get_greeting():
+    """Indonesian time-of-day greeting based on the current local hour."""
+    hour = datetime.now().hour
+    if hour < 11:
+        return 'Selamat pagi'
+    if hour < 15:
+        return 'Selamat siang'
+    if hour < 18:
+        return 'Selamat sore'
+    return 'Selamat malam'
+
+def display_name(user):
+    """Name used in reminder messages: admin-entered name, else username."""
+    return user.get('full_name') or user.get('username', '')
+
 def load_message_template():
     msg_path = os.path.join(BASE_DIR, 'reminder_message.txt')
     with open(msg_path, 'r', encoding='utf-8') as f:
-        return f.read().strip()
+        template = f.read().strip()
+    template = template.replace('{greeting}', get_greeting())
+    # Also fix a hardcoded greeting if the template still contains one
+    return re.sub(r'[Ss]elamat (pagi|siang|sore|malam)', get_greeting(),
+                  template, count=1)
 
 CONFIG = load_config()
 SERVER_URL = CONFIG['server_url'].rstrip('/')
@@ -239,7 +259,7 @@ class WaBatchWorker(QThread):
                 failed += 1
                 self.progress.emit(i + 1, total, f"{user['username']}: no phone", False, uid)
                 continue
-            msg = self.message_template.replace('{username}', user['username'])
+            msg = self.message_template.replace('{username}', display_name(user))
             result = wa_sender.send_message(phone, msg)
             if result['success']:
                 sent += 1
@@ -408,14 +428,23 @@ class AccountFormDialog(QDialog):
         form_layout.addWidget(lbl_user, 0, 0)
         form_layout.addWidget(self.username_input, 0, 1)
 
+        lbl_name = QLabel("Name")
+        lbl_name.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; font-weight: 700;")
+        self.name_input = QLineEdit()
+        self.name_input.setPlaceholderText("Patient name (used in reminder message)")
+        if self.is_edit:
+            self.name_input.setText(self.user_data.get('full_name', '') or '')
+        form_layout.addWidget(lbl_name, 1, 0)
+        form_layout.addWidget(self.name_input, 1, 1)
+
         lbl_phone = QLabel("Phone")
         lbl_phone.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; font-weight: 700;")
         self.phone_input = QLineEdit()
         self.phone_input.setPlaceholderText("+62... or 08...")
         if self.is_edit:
             self.phone_input.setText(self.user_data.get('phone_number', '') or '')
-        form_layout.addWidget(lbl_phone, 1, 0)
-        form_layout.addWidget(self.phone_input, 1, 1)
+        form_layout.addWidget(lbl_phone, 2, 0)
+        form_layout.addWidget(self.phone_input, 2, 1)
 
         lbl_pass = QLabel("Password")
         lbl_pass.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 11px; font-weight: 700;")
@@ -425,8 +454,8 @@ class AccountFormDialog(QDialog):
             self.password_input.setPlaceholderText("Leave blank to keep current")
         else:
             self.password_input.setPlaceholderText("Enter password")
-        form_layout.addWidget(lbl_pass, 2, 0)
-        form_layout.addWidget(self.password_input, 2, 1)
+        form_layout.addWidget(lbl_pass, 3, 0)
+        form_layout.addWidget(self.password_input, 3, 1)
 
         form_group.setLayout(form_layout)
         layout.addWidget(form_group)
@@ -465,6 +494,7 @@ class AccountFormDialog(QDialog):
 
         self.result_data = {
             'username': username,
+            'full_name': self.name_input.text().strip(),
             'password': password,
             'phone_number': phone
         }
@@ -595,6 +625,7 @@ class UserDetailDialog(QDialog):
         info_layout.setSpacing(12)
 
         info_items = [
+            ("🪪 Name", self.user_data.get('full_name') or '—'),
             ("📱 Phone", self.user_data.get('phone_number') or '—'),
             ("🕐 Last Test", self.user_data.get('last_exec') or 'Never'),
             ("📨 Last Reminder", self.user_data.get('last_reminder_sent') or 'Never'),
@@ -662,7 +693,7 @@ class UserDetailDialog(QDialog):
             return
         if phone:
             self._worker = WaSendWorker(
-                phone, load_message_template().replace('{username}', username))
+                phone, load_message_template().replace('{username}', display_name(self.user_data)))
             self._worker.finished.connect(
                 lambda ph, res: self._on_sent(ph, res, username))
             self._worker.start()
@@ -735,7 +766,7 @@ class SendNowDialog(QDialog):
 
         for u in self.users:
             phone = u.get('phone_number', '')
-            label = f"{u['username']}  ({phone})"
+            label = f"{display_name(u)}  ({phone})"
             cb = QCheckBox(label)
             cb.setChecked(True)
             cb.setFont(QFont('Segoe UI', 11))
@@ -891,15 +922,16 @@ class AdminWindow(QMainWindow):
 
         # ── Table ──
         self.table = QTableWidget()
-        self.table.setColumnCount(13)
+        self.table.setColumnCount(14)
         self.table.setHorizontalHeaderLabels([
-            "ID", "Username", "Status", "Last Exec", "Off Time",
+            "ID", "Username", "Name", "Status", "Last Exec", "Off Time",
             "Go/No-Go", "Stroop", "Emoji", "Phone", "Admin Notes",
             "Last Message", "Msg Status", "Actions"
         ])
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
-        header.setStretchLastSection(True)
+        header.setStretchLastSection(False)
+        header.setSectionResizeMode(13, QHeaderView.ResizeMode.Fixed)   # Actions stays fixed
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -936,8 +968,11 @@ class AdminWindow(QMainWindow):
         splitter = QSplitter(Qt.Orientation.Vertical)
         splitter.addWidget(self.table)
         splitter.addWidget(log_container)
-        splitter.setStretchFactor(0, 3)   # table gets 75%
-        splitter.setStretchFactor(1, 1)   # log gets 25%
+        splitter.setStretchFactor(0, 1)   # table grows with window
+        splitter.setStretchFactor(1, 0)   # log stays fixed, doesn't grow
+        splitter.setSizes([9999, 150])    # initial: table=max, log=150px
+        log_container.setMaximumHeight(300)
+        log_container.setMinimumHeight(60)
         splitter.setHandleWidth(6)
         splitter.setStyleSheet(f"""
             QSplitter::handle {{
@@ -1141,7 +1176,8 @@ class AdminWindow(QMainWindow):
     def _on_users_loaded(self, data):
         self.users_data = data
         self.populate_table(data)
-        self.table.resizeColumnsToContents()  # Auto-fit then allow manual resize
+        self.table.resizeColumnsToContents()
+        self.table.setColumnWidth(13, 235)  # Actions: fixed width for 4 buttons
         self.statusBar().showMessage(f"✅ Loaded {len(data)} users")
         self.status_label.setText(f"Last refresh: {datetime.now().strftime('%H:%M:%S')}")
 
@@ -1167,6 +1203,22 @@ class AdminWindow(QMainWindow):
             return local_dt.strftime('%Y-%m-%d %H:%M')
         except (ValueError, TypeError):
             return utc_str  # Return as-is if parsing fails
+
+    @staticmethod
+    def _format_relative(local_str):
+        """Show 'Today at HH:MM' / 'Yesterday at HH:MM' for recent timestamps."""
+        if not local_str:
+            return ''
+        try:
+            dt = datetime.strptime(local_str, '%Y-%m-%d %H:%M')
+        except (ValueError, TypeError):
+            return local_str
+        today = datetime.now().date()
+        if dt.date() == today:
+            return f"Today at {dt.strftime('%H:%M')}"
+        if dt.date() == today - timedelta(days=1):
+            return f"Yesterday at {dt.strftime('%H:%M')}"
+        return local_str
 
     def populate_table(self, data):
         self.table.setRowCount(len(data))
@@ -1211,6 +1263,7 @@ class AdminWindow(QMainWindow):
             items = [
                 (str(u['id']), None),
                 (u['username'], None),
+                (u.get('full_name') or '—', None),
                 (status_text, status_color),
                 (last_exec_local or '—', None),
                 (u.get('off_time', 'Never'), None),
@@ -1219,19 +1272,22 @@ class AdminWindow(QMainWindow):
                 (emoji_str, None),
                 (u.get('phone_number') or '—', None),
                 (notes_display, TEXT_SECONDARY),
-                (last_reminder_local or '—', None),
+                (self._format_relative(last_reminder_local) or '—', None),
                 (msg_status_text, msg_status_color),
             ]
             for col, (text, color) in enumerate(items):
                 item = QTableWidgetItem(text)
-                item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                if col in (1, 2):
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+                else:
+                    item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 if col == 1:  # Username column - make clickable looking
                     item.setForeground(QColor(ACCENT))
                     item.setFont(QFont('Segoe UI', 10, QFont.Weight.Bold))
                 elif color:  # Status / Msg Status columns
                     item.setForeground(QColor(color))
                     item.setFont(QFont('Segoe UI', 9, QFont.Weight.Bold))
-                if col == 9:  # Admin Notes column
+                if col == 10:  # Admin Notes column
                     item.setToolTip(f"{notes}\n\n(Double-click to edit)" if notes
                                     else "Double-click to add notes")
                 self.table.setItem(row, col, item)
@@ -1244,29 +1300,34 @@ class AdminWindow(QMainWindow):
             actions_layout.setContentsMargins(4, 2, 4, 2)
             actions_layout.setSpacing(4)
 
-            send_btn = QPushButton("📨")
-            send_btn.setFixedHeight(26)
-            send_btn.setToolTip("Send Reminder")
-            send_btn.setStyleSheet(f"background: #1a8a4a; border: none; border-radius: 6px; padding: 4px 8px; font-size: 12px;")
+            _btn_style = "border: none; border-radius: 4px; font-size: 11px; font-weight: 600;"
+            send_btn = QPushButton("Send")
+            send_btn.setFixedSize(62, 26)
+            send_btn.setStyleSheet(f"background: #1a8a4a; color: white; {_btn_style}")
             send_btn.setEnabled(bool(u.get('phone_number')))
             send_btn.clicked.connect(lambda checked, uid=uid, uname=uname, uphone=uphone: self._send_clicked(uid, uname, uphone))
             actions_layout.addWidget(send_btn)
 
-            edit_btn = QPushButton("📝")
-            edit_btn.setFixedHeight(26)
-            edit_btn.setToolTip("Edit Account")
-            edit_btn.setStyleSheet(f"background: {ACCENT}; border: none; border-radius: 6px; padding: 4px 8px; font-size: 12px;")
+            mark_btn = QPushButton("✓")
+            mark_btn.setFixedSize(26, 26)
+            mark_btn.setToolTip("Mark reminder as sent today (without sending WhatsApp)")
+            mark_btn.setStyleSheet(f"background: {BG_HOVER}; color: {GREEN}; {_btn_style}")
+            mark_btn.clicked.connect(lambda checked, _uid=uid, _uname=uname: self._mark_sent_clicked(_uid, _uname))
+            actions_layout.addWidget(mark_btn)
+
+            edit_btn = QPushButton("Edit")
+            edit_btn.setFixedSize(55, 26)
+            edit_btn.setStyleSheet(f"background: {ACCENT}; color: white; {_btn_style}")
             edit_btn.clicked.connect(lambda checked, _u=u: self.edit_account(_u))
             actions_layout.addWidget(edit_btn)
 
-            del_btn = QPushButton("🗑️")
-            del_btn.setFixedHeight(26)
-            del_btn.setToolTip("Delete Account")
-            del_btn.setStyleSheet(f"background: {RED}; border: none; border-radius: 6px; padding: 4px 8px; font-size: 12px;")
+            del_btn = QPushButton("Delete")
+            del_btn.setFixedSize(68, 26)
+            del_btn.setStyleSheet(f"background: {RED}; color: white; {_btn_style}")
             del_btn.clicked.connect(lambda checked, _uid=uid, _uname=uname: self.delete_account(_uid, _uname))
             actions_layout.addWidget(del_btn)
 
-            self.table.setCellWidget(row, 12, actions_widget)
+            self.table.setCellWidget(row, 13, actions_widget)
 
     def export_csv(self):
         """Export all historical score data to a CSV file."""
@@ -1309,14 +1370,27 @@ class AdminWindow(QMainWindow):
         except Exception as e:
             QMessageBox.warning(self, "Export Failed", f"Could not save CSV:\n{e}")
 
+    def _mark_sent_clicked(self, uid, uname):
+        """Record a reminder as sent now without sending a WhatsApp message."""
+        try:
+            requests.post(f"{SERVER_URL}/admin/api/send_reminder/{uid}",
+                          headers=HEADERS, timeout=10)
+            self.msg_failures.pop(uid, None)
+            self.statusBar().showMessage(f"✅ Marked reminder sent for {uname}")
+            self.load_users()
+        except Exception as e:
+            QMessageBox.warning(self, "Failed",
+                                f"Could not update server:\n{e}")
+
     def _send_clicked(self, uid, uname, uphone):
         if not wa_sender.is_ready():
             QMessageBox.warning(self, "Not Connected",
                                 "Connect WhatsApp first using the 🟢 Connect WA button.")
             return
         if uphone:
+            user = next((u for u in self.users_data if u['id'] == uid), None)
             template = load_message_template()
-            msg = template.replace('{username}', uname)
+            msg = template.replace('{username}', display_name(user) if user else uname)
             self.statusBar().showMessage(f"📲 Sending to {uname}...")
             worker = WaSendWorker(uphone, msg)
             worker.finished.connect(
@@ -1342,12 +1416,15 @@ class AdminWindow(QMainWindow):
 
     def filter_table(self, text):
         text = text.lower()
-        filtered = [u for u in self.users_data if text in u['username'].lower() or text in (u.get('phone_number') or '')]
+        filtered = [u for u in self.users_data
+                    if text in u['username'].lower()
+                    or text in (u.get('full_name') or '').lower()
+                    or text in (u.get('phone_number') or '')]
         self.populate_table(filtered)
 
     def on_row_double_clicked(self, row, col):
-        # Column 9 = Admin Notes — double-click to edit
-        if col == 9:
+        # Column 10 = Admin Notes — double-click to edit
+        if col == 10:
             uid_item = self.table.item(row, 0)
             if uid_item:
                 uid = int(uid_item.text())
@@ -1356,8 +1433,8 @@ class AdminWindow(QMainWindow):
                     self.edit_notes(user)
             return
 
-        # Column 11 = Msg Status — click to show failure detail
-        if col == 11:
+        # Column 12 = Msg Status — click to show failure detail
+        if col == 12:
             uid_item = self.table.item(row, 0)
             if uid_item:
                 uid = int(uid_item.text())

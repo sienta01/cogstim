@@ -1,4 +1,4 @@
-Selamat sore Bapak/Ibu *{username}*, mohon maaf mengganggu waktunya. Saya dr. Tim, residen neurologi (saraf) RS Ngoerah Denpasar.
+{greeting} Bapak/Ibu *{username}*, mohon maaf mengganggu waktunya. Saya dr. Tim, residen neurologi (saraf) RS Ngoerah Denpasar.
 Izin mengingatkan untuk mengerjakan latihan kognitif hari ini.
 
 Link latihan: tr.ee/latihansaraf

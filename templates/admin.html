@@ -683,15 +683,16 @@
                     <tr>
                         <th onclick="sortColumn(0)">ID</th>
                         <th onclick="sortColumn(1)">Username</th>
-                        <th onclick="sortColumn(2)">Status</th>
-                        <th onclick="sortColumn(3)">Last Exec</th>
-                        <th onclick="sortColumn(4)">Off Time</th>
-                        <th onclick="sortColumn(5)">Go/No-Go</th>
-                        <th onclick="sortColumn(6)">Stroop</th>
-                        <th onclick="sortColumn(7)">Emoji</th>
-                        <th onclick="sortColumn(8)">Phone</th>
-                        <th onclick="sortColumn(9)">Admin Notes</th>
-                        <th onclick="sortColumn(10)">Last Message</th>
+                        <th onclick="sortColumn(2)">Name</th>
+                        <th onclick="sortColumn(3)">Status</th>
+                        <th onclick="sortColumn(4)">Last Exec</th>
+                        <th onclick="sortColumn(5)">Off Time</th>
+                        <th onclick="sortColumn(6)">Go/No-Go</th>
+                        <th onclick="sortColumn(7)">Stroop</th>
+                        <th onclick="sortColumn(8)">Emoji</th>
+                        <th onclick="sortColumn(9)">Phone</th>
+                        <th onclick="sortColumn(10)">Admin Notes</th>
+                        <th onclick="sortColumn(11)">Last Message</th>
                         <th style="cursor:default;">Actions</th>
                     </tr>
                 </thead>
@@ -759,6 +760,10 @@
             <div class="form-group">
                 <label class="form-label">Username</label>
                 <input type="text" class="form-input" id="accUsername" placeholder="Enter username">
+            </div>
+            <div class="form-group">
+                <label class="form-label">Name</label>
+                <input type="text" class="form-input" id="accFullName" placeholder="Patient name (used in reminder message)">
             </div>
             <div class="form-group">
                 <label class="form-label">Phone</label>
@@ -878,6 +883,7 @@
                 tr.innerHTML = `
                     <td>${u.id}</td>
                     <td><a class="username-link" onclick="showUserDetail(${u.id})">${esc(u.username)}</a></td>
+                    <td>${esc(u.full_name) || '—'}</td>
                     <td><span class="status-pill ${done ? 'done' : 'pending'}">${done ? '✅ Done' : '⏳ Not Done'}</span></td>
                     <td class="time-ago">${utcToLocal(u.last_exec) || '—'}</td>
                     <td class="time-ago">${esc(u.off_time)}</td>
@@ -911,6 +917,7 @@
             const q = document.getElementById('searchBox').value.toLowerCase();
             const filtered = usersData.filter(u =>
                 u.username.toLowerCase().includes(q) ||
+                (u.full_name || '').toLowerCase().includes(q) ||
                 (u.phone_number || '').includes(q)
             );
             renderTable(filtered);
@@ -921,7 +928,7 @@
         function sortColumn(colIdx) {
             sortDir[colIdx] = !sortDir[colIdx];
             const dir = sortDir[colIdx] ? 1 : -1;
-            const keys = ['id', 'username', 'last_exec', 'last_exec', 'off_time', 'score_go_nogo', 'score_stroop', 'score_emoji', 'phone_number', 'admin_notes', 'last_reminder_sent'];
+            const keys = ['id', 'username', 'full_name', 'last_exec', 'last_exec', 'off_time', 'score_go_nogo', 'score_stroop', 'score_emoji', 'phone_number', 'admin_notes', 'last_reminder_sent'];
             const key = keys[colIdx];
             usersData.sort((a, b) => {
                 const va = a[key] ?? '';
@@ -943,7 +950,8 @@
                 const resp = await fetch(`/admin/api/user/${userId}`);
                 const data = await resp.json();
 
-                document.getElementById('modalTitle').textContent = `👤 ${data.username}`;
+                document.getElementById('modalTitle').textContent =
+                    `👤 ${data.full_name ? `${data.full_name} (${data.username})` : data.username}`;
                 document.getElementById('detailPhone').textContent = data.phone_number || '—';
                 document.getElementById('detailLastExec').textContent = utcToLocal(data.last_exec) || 'Belum pernah';
                 document.getElementById('detailLastReminder').textContent = utcToLocal(data.last_reminder_sent) || 'Belum pernah';
@@ -1082,6 +1090,7 @@
             editUserId = null;
             document.getElementById('accountModalTitle').textContent = '➕ Add New Account';
             document.getElementById('accUsername').value = '';
+            document.getElementById('accFullName').value = '';
             document.getElementById('accPhone').value = '';
             document.getElementById('accPassword').value = '';
             document.getElementById('accPassword').placeholder = 'Enter password';
@@ -1095,6 +1104,7 @@
             editUserId = userId;
             document.getElementById('accountModalTitle').textContent = '✏️ Edit Account';
             document.getElementById('accUsername').value = u.username;
+            document.getElementById('accFullName').value = u.full_name || '';
             document.getElementById('accPhone').value = u.phone_number || '';
             document.getElementById('accPassword').value = '';
             document.getElementById('accPassword').placeholder = 'Leave blank to keep current';
@@ -1108,6 +1118,7 @@
 
         async function submitAccount() {
             const username = document.getElementById('accUsername').value.trim();
+            const fullName = document.getElementById('accFullName').value.trim();
             const password = document.getElementById('accPassword').value.trim();
             const phone = document.getElementById('accPhone').value.trim();
 
@@ -1128,7 +1139,7 @@
                 const resp = await fetch(url, {
                     method,
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ username, password, phone_number: phone })
+                    body: JSON.stringify({ username, full_name: fullName, password, phone_number: phone })
                 });
                 const result = await resp.json();
                 if (resp.ok && result.success !== false) {

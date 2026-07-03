@@ -83,6 +83,7 @@ db = SQLAlchemy(app)
 class User(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     username = db.Column(db.String(50), unique=True, nullable=False)
+    full_name = db.Column(db.String(100), nullable=True)  # filled by admin, used in reminders
     password_hash = db.Column(db.String(255), nullable=False)
     phone_number = db.Column(db.String(20), nullable=True)  # e.g. +6281234567890
     is_admin = db.Column(db.Boolean, default=False)
@@ -676,6 +677,7 @@ def admin_api_users():
         result.append({
             'id': u.id,
             'username': u.username,
+            'full_name': u.full_name or '',
             'phone_number': u.phone_number or '',
             'last_exec': last_exec,
             'off_time': off_time,
@@ -718,6 +720,7 @@ def admin_api_user_detail(user_id):
     return jsonify({
         'id': user.id,
         'username': user.username,
+        'full_name': user.full_name or '',
         'phone_number': user.phone_number or '',
         'last_exec': last_score.timestamp.strftime('%Y-%m-%d %H:%M') if last_score and last_score.timestamp else None,
         'last_reminder_sent': user.last_reminder_sent.strftime('%Y-%m-%d %H:%M') if user.last_reminder_sent else None,
@@ -761,6 +764,7 @@ def admin_api_check_pending():
             pending.append({
                 'id': u.id,
                 'username': u.username,
+                'full_name': u.full_name or '',
                 'phone_number': u.phone_number
             })
     return jsonify(pending)
@@ -776,6 +780,7 @@ def admin_api_create_user():
 
     data = request.get_json()
     username = (data.get('username') or '').strip()
+    full_name = (data.get('full_name') or '').strip()
     password = (data.get('password') or '').strip()
     phone_number = (data.get('phone_number') or '').strip()
 
@@ -792,6 +797,7 @@ def admin_api_create_user():
 
     new_user = User(
         username=username,
+        full_name=full_name if full_name else None,
         password_hash=generate_password_hash(password),
         phone_number=phone_number if phone_number else None
     )
@@ -812,6 +818,7 @@ def admin_api_edit_user(user_id):
     data = request.get_json()
 
     new_username = (data.get('username') or '').strip()
+    new_full_name = (data.get('full_name') or '').strip()
     new_phone = (data.get('phone_number') or '').strip()
     new_password = (data.get('password') or '').strip()
 
@@ -819,6 +826,8 @@ def admin_api_edit_user(user_id):
         if User.query.filter_by(username=new_username).first():
             return jsonify({"error": "Username already exists"}), 409
         user.username = new_username
+
+    user.full_name = new_full_name if new_full_name else None
 
     if new_phone:
         new_phone = new_phone.lstrip('0').lstrip('+').lstrip('62')
@@ -910,6 +919,10 @@ with app.app_context():
     if 'admin_notes' not in existing_columns:
         with db.engine.connect() as conn:
             conn.execute(sqlalchemy.text('ALTER TABLE user ADD COLUMN admin_notes TEXT'))
+            conn.commit()
+    if 'full_name' not in existing_columns:
+        with db.engine.connect() as conn:
+            conn.execute(sqlalchemy.text('ALTER TABLE user ADD COLUMN full_name VARCHAR(100)'))
             conn.commit()
 
 # Run the application for development
