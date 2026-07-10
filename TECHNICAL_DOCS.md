@@ -156,7 +156,8 @@ class Score(db.Model):
 - **Action**: Records reminder timestamp for user
 
 #### GET `/admin/api/check_pending`
-- **Returns**: Users who haven't done any test today (for auto-reminders)
+- **Query params**: `days` (optional, default 2) — inactivity threshold in days
+- **Returns**: Users whose last test was `days` or more days ago, or who never tested (for auto-reminders)
 
 ---
 

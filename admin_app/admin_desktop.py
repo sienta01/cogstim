@@ -2,6 +2,7 @@
 CogStim Desktop Admin App
 - System tray support (minimize to taskbar)
 - Auto-send WhatsApp reminders at a customizable time daily (via Selenium automation)
+  to patients who haven't done any test for `remind_after_days` days (default 2)
 - User management table with detail view
 """
 
@@ -69,6 +70,7 @@ API_KEY = CONFIG['api_key']
 REMINDER_HOUR = CONFIG.get('reminder_hour', 13)
 REMINDER_MINUTE = CONFIG.get('reminder_minute', 0)
 AUTO_SEND = CONFIG.get('auto_send_enabled', True)
+REMIND_AFTER_DAYS = CONFIG.get('remind_after_days', 2)
 CHROME_PROFILE = CONFIG.get(
     'chrome_profile_path',
     os.path.join(BASE_DIR, 'chrome-whatsapp-profile')
@@ -1110,13 +1112,14 @@ class AdminWindow(QMainWindow):
         self.statusBar().showMessage(f"⏰ Auto-reminder {state} at {time_str}")
 
     def auto_send_reminders(self):
-        """Fetch pending users and send WhatsApp reminders automatically."""
+        """Fetch users inactive for REMIND_AFTER_DAYS+ days and send WhatsApp reminders."""
         if not wa_sender.is_ready():
             self.statusBar().showMessage("⚠️ Auto-send skipped: WhatsApp not connected")
             return
-        self.statusBar().showMessage("🔔 Checking for pending users...")
+        self.statusBar().showMessage(
+            f"🔔 Checking for users inactive {REMIND_AFTER_DAYS}+ days...")
 
-        worker = ApiWorker(f"{SERVER_URL}/admin/api/check_pending")
+        worker = ApiWorker(f"{SERVER_URL}/admin/api/check_pending?days={REMIND_AFTER_DAYS}")
         worker.finished.connect(self._on_pending_received)
         worker.error.connect(lambda e: self.statusBar().showMessage(f"❌ Error: {e}"))
         self.workers.append(worker)
@@ -1153,7 +1156,7 @@ class AdminWindow(QMainWindow):
     def _on_pending_received(self, pending_users):
         users_with_phone = [u for u in pending_users if u.get('phone_number')]
         if not users_with_phone:
-            msg = "✅ All users have completed today's test"
+            msg = f"✅ No users inactive for {REMIND_AFTER_DAYS}+ days — no reminders needed"
             self.statusBar().showMessage(msg)
             self.tray_icon.showMessage("CogStim Reminder", msg,
                                        QSystemTrayIcon.MessageIcon.Information, 5000)
