@@ -1,7 +1,8 @@
 {
     "server_url": "https://timothysubroto.pythonanywhere.com",
     "api_key": "cogstim-admin-secret-key-2026",
-    "reminder_hour": 13,
+    "reminder_hour": 12,
     "reminder_minute": 0,
-    "auto_send_enabled": false
+    "auto_send_enabled": true,
+    "remind_after_days": 2
 }
