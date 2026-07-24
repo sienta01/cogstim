@@ -817,6 +817,9 @@ class AdminWindow(QMainWindow):
         self.users_data = []
         self.reminder_sent_today = False
         self.msg_failures = {}  # {user_id: error_string} – tracks send failures
+        self._wa_connecting = False
+        self._wa_manual_connect = False
+        self._wa_ready_callbacks = []  # queued callbacks waiting on auto-connect
 
         self.setup_ui()
         self.setup_tray()
@@ -924,16 +927,15 @@ class AdminWindow(QMainWindow):
 
         # ── Table ──
         self.table = QTableWidget()
-        self.table.setColumnCount(14)
+        self.table.setColumnCount(10)
         self.table.setHorizontalHeaderLabels([
-            "ID", "Username", "Name", "Status", "Last Exec", "Off Time",
-            "Go/No-Go", "Stroop", "Emoji", "Phone", "Admin Notes",
-            "Last Message", "Msg Status", "Actions"
+            "ID", "Username", "Name", "Status", "Off Time",
+            "Phone", "Admin Notes", "Last Message", "Msg Status", "Actions"
         ])
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setStretchLastSection(False)
-        header.setSectionResizeMode(13, QHeaderView.ResizeMode.Fixed)   # Actions stays fixed
+        header.setSectionResizeMode(9, QHeaderView.ResizeMode.Fixed)   # Actions stays fixed
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -1114,7 +1116,12 @@ class AdminWindow(QMainWindow):
     def auto_send_reminders(self):
         """Fetch users inactive for REMIND_AFTER_DAYS+ days and send WhatsApp reminders."""
         if not wa_sender.is_ready():
-            self.statusBar().showMessage("⚠️ Auto-send skipped: WhatsApp not connected")
+            # No one is necessarily at the keyboard for a scheduled send, so
+            # launch the Selenium/WhatsApp Web session ourselves instead of
+            # skipping the reminder — re-enter this method once connected.
+            self.statusBar().showMessage(
+                "🔌 WhatsApp not connected — launching browser for scheduled reminder...")
+            self._ensure_whatsapp_connected(self.auto_send_reminders)
             return
         self.statusBar().showMessage(
             f"🔔 Checking for users inactive {REMIND_AFTER_DAYS}+ days...")
@@ -1180,17 +1187,9 @@ class AdminWindow(QMainWindow):
         self.users_data = data
         self.populate_table(data)
         self.table.resizeColumnsToContents()
-        self.table.setColumnWidth(13, 235)  # Actions: fixed width for 4 buttons
+        self.table.setColumnWidth(9, 235)  # Actions: fixed width for 4 buttons
         self.statusBar().showMessage(f"✅ Loaded {len(data)} users")
         self.status_label.setText(f"Last refresh: {datetime.now().strftime('%H:%M:%S')}")
-
-    def _format_score_latency(self, score, latency):
-        """Format a score cell as 'score (latency ms)' or just '—'."""
-        if score is None:
-            return '—'
-        if latency is not None:
-            return f"{score}  ({latency}ms)"
-        return str(score)
 
     @staticmethod
     def _utc_to_local(utc_str):
@@ -1243,14 +1242,6 @@ class AdminWindow(QMainWindow):
             status_text = "✅ Done" if today_done else "⏳ Not Done"
             status_color = GREEN if today_done else ORANGE
 
-            # Score + latency combined strings
-            go_nogo_str = self._format_score_latency(
-                u.get('score_go_nogo'), u.get('latency_go_nogo'))
-            stroop_str = self._format_score_latency(
-                u.get('score_stroop'), u.get('latency_stroop'))
-            emoji_str = self._format_score_latency(
-                u.get('score_emoji'), u.get('latency_emoji'))
-
             # Message failure status
             uid = u['id']
             if uid in self.msg_failures:
@@ -1268,11 +1259,7 @@ class AdminWindow(QMainWindow):
                 (u['username'], None),
                 (u.get('full_name') or '—', None),
                 (status_text, status_color),
-                (last_exec_local or '—', None),
                 (u.get('off_time', 'Never'), None),
-                (go_nogo_str, None),
-                (stroop_str, None),
-                (emoji_str, None),
                 (u.get('phone_number') or '—', None),
                 (notes_display, TEXT_SECONDARY),
                 (self._format_relative(last_reminder_local) or '—', None),
@@ -1290,7 +1277,7 @@ class AdminWindow(QMainWindow):
                 elif color:  # Status / Msg Status columns
                     item.setForeground(QColor(color))
                     item.setFont(QFont('Segoe UI', 9, QFont.Weight.Bold))
-                if col == 10:  # Admin Notes column
+                if col == 6:  # Admin Notes column
                     item.setToolTip(f"{notes}\n\n(Double-click to edit)" if notes
                                     else "Double-click to add notes")
                 self.table.setItem(row, col, item)
@@ -1330,7 +1317,7 @@ class AdminWindow(QMainWindow):
             del_btn.clicked.connect(lambda checked, _uid=uid, _uname=uname: self.delete_account(_uid, _uname))
             actions_layout.addWidget(del_btn)
 
-            self.table.setCellWidget(row, 13, actions_widget)
+            self.table.setCellWidget(row, 9, actions_widget)
 
     def export_csv(self):
         """Export all historical score data to a CSV file."""
@@ -1426,8 +1413,8 @@ class AdminWindow(QMainWindow):
         self.populate_table(filtered)
 
     def on_row_double_clicked(self, row, col):
-        # Column 10 = Admin Notes — double-click to edit
-        if col == 10:
+        # Column 6 = Admin Notes — double-click to edit
+        if col == 6:
             uid_item = self.table.item(row, 0)
             if uid_item:
                 uid = int(uid_item.text())
@@ -1436,8 +1423,8 @@ class AdminWindow(QMainWindow):
                     self.edit_notes(user)
             return
 
-        # Column 12 = Msg Status — click to show failure detail
-        if col == 12:
+        # Column 8 = Msg Status — click to show failure detail
+        if col == 8:
             uid_item = self.table.item(row, 0)
             if uid_item:
                 uid = int(uid_item.text())
@@ -1576,14 +1563,39 @@ class AdminWindow(QMainWindow):
         self.wa_connect_btn.setEnabled(False)
         self.wa_connect_btn.setText("⏳ Connecting...")
         self.statusBar().showMessage("Starting WhatsApp Web browser... Scan QR if needed.")
+        self._wa_manual_connect = True
+        self._start_wa_browser()
 
+    def _start_wa_browser(self):
+        """Launch the Selenium/WhatsApp Web worker if one isn't already in flight."""
+        if self._wa_connecting:
+            return
+        self._wa_connecting = True
         self._wa_browser_worker = WaBrowserWorker()
         self._wa_browser_worker.ready.connect(self._on_wa_ready)
         self._wa_browser_worker.failed.connect(self._on_wa_failed)
         self.workers.append(self._wa_browser_worker)
         self._wa_browser_worker.start()
 
+    def _ensure_whatsapp_connected(self, on_ready):
+        """Run *on_ready* once WhatsApp Web is up, auto-launching Selenium
+        (with no user interaction required) if it isn't already connected.
+
+        Used by the scheduled/auto-reminder path, where nobody may be at the
+        keyboard to click "Connect WA" manually.
+        """
+        if wa_sender.is_ready():
+            on_ready()
+            return
+        self._wa_ready_callbacks.append(on_ready)
+        if not self._wa_connecting:
+            self._wa_manual_connect = False
+            self.wa_connect_btn.setEnabled(False)
+            self.wa_connect_btn.setText("⏳ Connecting...")
+            self._start_wa_browser()
+
     def _on_wa_ready(self):
+        self._wa_connecting = False
         self.wa_status_label.setText("🟢 WhatsApp: Connected")
         self.wa_status_label.setStyleSheet(f"color: {GREEN}; font-size: 11px; font-weight: 600;")
         self.wa_connect_btn.setVisible(False)
@@ -1591,13 +1603,23 @@ class AdminWindow(QMainWindow):
         self.statusBar().showMessage("✅ WhatsApp Web connected!")
         self.load_users()  # refresh to enable Send buttons
 
+        callbacks, self._wa_ready_callbacks = self._wa_ready_callbacks, []
+        for cb in callbacks:
+            cb()
+
     def _on_wa_failed(self, error):
+        self._wa_connecting = False
         self.wa_connect_btn.setEnabled(True)
         self.wa_connect_btn.setText("🟢 Connect WA")
         self.wa_status_label.setText("🔴 WhatsApp: Failed")
         self.wa_status_label.setStyleSheet(f"color: {RED}; font-size: 11px; font-weight: 600;")
         self.statusBar().showMessage(f"❌ WhatsApp connection failed: {error}")
-        QMessageBox.warning(self, "Connection Failed", f"Could not connect to WhatsApp Web:\n{error}")
+        self._wa_ready_callbacks = []
+        if self._wa_manual_connect:
+            QMessageBox.warning(self, "Connection Failed", f"Could not connect to WhatsApp Web:\n{error}")
+        else:
+            logging.getLogger("WhatsAppSender").error(
+                "Automatic WhatsApp connection for scheduled reminder failed: %s", error)
 
     def disconnect_whatsapp(self):
         wa_sender.quit()
