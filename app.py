@@ -691,7 +691,12 @@ def admin_send_reminder(user_id):
 @app.route("/admin/api/check_pending")
 @api_key_required
 def admin_api_check_pending():
-    """Return users whose last test was `days`+ days ago, or never (for auto-reminders)"""
+    """Return users due for an auto-reminder.
+
+    A user is skipped (no reminder) when either:
+    - they have been active within the last `days` days (inactivity <= days), or
+    - a reminder was already sent within the last `days` days.
+    """
     try:
         days = max(int(request.args.get('days', 2)), 0)
     except (TypeError, ValueError):
@@ -702,8 +707,12 @@ def admin_api_check_pending():
     for u in users:
         if not u.phone_number:
             continue
+        # Skip if the user has been active within the last `days` days.
         last_score = _last_score(u.id)
-        if last_score and last_score.timestamp and (today - last_score.timestamp.date()).days < days:
+        if last_score and last_score.timestamp and (today - last_score.timestamp.date()).days <= days:
+            continue
+        # Skip if a reminder was already sent within the last `days` days.
+        if u.last_reminder_sent and (today - u.last_reminder_sent.date()).days <= days:
             continue
         pending.append({
             'id': u.id,
